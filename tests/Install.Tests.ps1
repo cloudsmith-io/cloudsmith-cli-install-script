@@ -365,12 +365,15 @@ Describe 'Cloudsmith CLI installer (install.ps1)' -Tag 'Windows' -Skip:(-not $sc
                     CLOUDSMITH_CLI_PROVENANCE_BUNDLE = $bundle
                     CLOUDSMITH_CLI_VERIFY_PROVENANCE = 'true'
                     CLICOLOR_FORCE = '1'
+                    GH_FORCE_TTY = '1'
+                    NO_COLOR = 'caller-value'
                 }
                 $trustedOrigin = '--hostname github.com --repo cloudsmith-io/cloudsmith-cli --source-ref refs/tags/v1.2.3 --deny-self-hosted-runners --cert-identity https://github.com/cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml@refs/tags/v1.2.3 --format json'
                 Set-Content -Path $stub -Value @(
                     '@echo off',
                     "echo %* | findstr /L /C:`"$trustedOrigin`" >nul || exit /b 2",
                     'if not "%CLICOLOR_FORCE%"=="0" exit /b 3',
+                    'if not "%NO_COLOR%"=="1" exit /b 4',
                     'type "%CLOUDSMITH_CLI_PROVENANCE_BUNDLE%"'
                 ) -Encoding Ascii
                 $subject = @{ name = $fixture.ArchiveName; digest = @{ sha256 = $fixture.Sha256.ToLowerInvariant() } }

@@ -529,7 +529,9 @@ try {
             $bundle = $bundleFile
         }
         $callerColorForce = $env:CLICOLOR_FORCE
+        $callerNoColor = $env:NO_COLOR
         $env:CLICOLOR_FORCE = '0'
+        $env:NO_COLOR = '1'
         try {
             $proof = & gh attestation verify $archiveFile --bundle $bundle `
                 --hostname github.com --repo $repo --source-ref "refs/tags/$tag" --deny-self-hosted-runners `
@@ -537,6 +539,7 @@ try {
         }
         finally {
             $env:CLICOLOR_FORCE = $callerColorForce
+            $env:NO_COLOR = $callerNoColor
         }
         if ($LASTEXITCODE -ne 0) { throw "CLI provenance verification failed" }
         $verified = ConvertFrom-Json -InputObject ($proof -join [Environment]::NewLine)

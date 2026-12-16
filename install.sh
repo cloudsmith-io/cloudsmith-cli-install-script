@@ -337,6 +337,7 @@ verify_provenance() {
   bundle="${CLOUDSMITH_CLI_PROVENANCE_BUNDLE:-https://github.com/$repo/releases/download/$tag/attestation.json}"
   case "$bundle" in
     https://*|http://*)
+      require_https "$bundle" "provenance bundle URL"
       http_download "$bundle" "$WORK_DIR/attestation.json" \
         || die "could not download the provenance bundle for CLI v$RESOLVED_VERSION; older CLI releases have no signed provenance"
       bundle="$WORK_DIR/attestation.json"
