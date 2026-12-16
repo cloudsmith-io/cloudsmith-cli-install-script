@@ -527,7 +527,7 @@ try {
                 Invoke-Download -Uri $bundle -Destination $bundleFile
             }
             catch {
-                throw "could not download the provenance bundle for CLI v$resolvedVersion; older CLI releases have no signed provenance. $($_.Exception.Message)"
+                throw "could not download the provenance bundle for CLI v$resolvedVersion; older CLI releases have no signed provenance."
             }
             $bundle = $bundleFile
         }

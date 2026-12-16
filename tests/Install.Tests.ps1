@@ -46,6 +46,41 @@ Describe 'Cloudsmith CLI installer request metadata' {
     }
 }
 
+Describe 'Cloudsmith CLI provenance download errors' {
+
+    It 'does not expose URLs from download errors' {
+        $installScriptPath = (Resolve-Path (Join-Path (Join-Path $PSScriptRoot '..') 'install.ps1')).ProviderPath
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            $installScriptPath,
+            [ref]$tokens,
+            [ref]$errors
+        )
+        $errors.Count | Should -Be 0
+        $downloadTry = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.TryStatementAst] -and
+                $node.Body.Extent.Text -match '^\{\s*Invoke-Download -Uri \$bundle -Destination \$bundleFile'
+        }, $true)
+        $downloadTry | Should -Not -BeNullOrEmpty
+
+        function Invoke-Download { throw 'download failed: https://example.test/redirect?token=private-value' }
+        $bundle = 'https://example.test/bundle?token=private-value'
+        $bundleFile = 'unused'
+        $resolvedVersion = '1.2.3'
+        $message = ''
+        try {
+            . ([scriptblock]::Create($downloadTry.Extent.Text))
+        }
+        catch {
+            $message = $_.Exception.Message
+        }
+        $message | Should -Match 'could not download the provenance bundle for CLI v1\.2\.3'
+        $message | Should -Not -Match 'private-value'
+    }
+}
+
 Describe 'Cloudsmith CLI installer manifest URL' {
 
     BeforeAll {
