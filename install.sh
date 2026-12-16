@@ -21,6 +21,7 @@ TARGET_OVERRIDE="${CLOUDSMITH_CLI_TARGET:-}"
 OUTPUT_FILE="${CLOUDSMITH_CLI_OUTPUT_FILE:-}"
 MANIFEST_URL="${CLOUDSMITH_CLI_MANIFEST_URL:-}"
 ALLOW_INSECURE_URLS="${CLOUDSMITH_CLI_ALLOW_INSECURE_URLS:-false}"
+VERIFY_PROVENANCE="${CLOUDSMITH_CLI_VERIFY_PROVENANCE:-false}"
 FORCE="0"
 
 WORK_DIR=""
@@ -39,6 +40,7 @@ Usage: install.sh [options]
   --output-file FILE      Write key=value installation results
   --repository OWNER/REPO Cloudsmith public raw repository (advanced)
   --manifest-url URL      Override generated manifest URL (advanced/testing)
+  --verify-provenance     Require signed CLI build provenance (needs gh)
   --force                 Reinstall an existing matching version
   -h, --help              Show help
 USAGE
@@ -57,12 +59,21 @@ parse_args() {
       --output-file) require_value "$1" "${2-}"; OUTPUT_FILE="$2"; shift 2 ;;
       --repository) require_value "$1" "${2-}"; REPOSITORY="$2"; shift 2 ;;
       --manifest-url) require_value "$1" "${2-}"; MANIFEST_URL="$2"; shift 2 ;;
+      --verify-provenance) VERIFY_PROVENANCE=true; shift ;;
       --force) FORCE="1"; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option: $1" ;;
     esac
   done
 
+  case "$VERIFY_PROVENANCE" in
+    true)
+      FORCE=1 # Never execute an old cached binary before checking the archive.
+      command -v gh >/dev/null 2>&1 || die "provenance verification requires GitHub CLI (gh)"
+      ;;
+    false) ;;
+    *) die "CLOUDSMITH_CLI_VERIFY_PROVENANCE must be true or false" ;;
+  esac
   case "$REQUESTED_VERSION" in ''|.|..|*[!A-Za-z0-9._+-]*) die "invalid version: $REQUESTED_VERSION" ;; esac
   case "$REPOSITORY" in */*) ;; *) die "repository must be OWNER/REPOSITORY" ;; esac
   case "$REPOSITORY" in *[!A-Za-z0-9._/-]*) die "invalid repository: $REPOSITORY" ;; esac
@@ -319,6 +330,35 @@ download_archive() {
   log "archive checksum verified"
 }
 
+verify_provenance() {
+  repo=cloudsmith-io/cloudsmith-cli
+  tag="v$RESOLVED_VERSION"
+  case "$TARGET" in windows-*) extension=zip ;; *) extension=tar.gz ;; esac
+  expected="cloudsmith-$RESOLVED_VERSION-$TARGET.$extension"
+  [ "$ARCHIVE_NAME" = "$expected" ] || die "unexpected archive name for $TARGET"
+  bundle="${CLOUDSMITH_CLI_PROVENANCE_BUNDLE:-https://github.com/$repo/releases/download/$tag/attestation.json}"
+  case "$bundle" in
+    https://*|http://*)
+      require_https "$bundle" "provenance bundle URL"
+      if [ "$ALLOW_INSECURE_URLS" != true ] && ! command -v curl >/dev/null 2>&1; then
+        die "secure provenance bundle downloads require curl; alternatively provide a local bundle"
+      fi
+      http_download "$bundle" "$WORK_DIR/attestation.json" \
+        || die "could not download the provenance bundle for CLI v$RESOLVED_VERSION; older CLI releases have no signed provenance"
+      bundle="$WORK_DIR/attestation.json"
+      ;;
+  esac
+  # The bundle contains several platforms. Match the filename and digest together.
+  subjects="$(CLICOLOR_FORCE=0 gh attestation verify "$ARCHIVE_FILE" --bundle "$bundle" \
+    --hostname github.com --repo "$repo" --source-ref "refs/tags/$tag" --deny-self-hosted-runners \
+    --cert-identity "https://github.com/$repo/.github/workflows/provenance.yml@refs/tags/$tag" \
+    --format json --jq '.[].verificationResult.statement.subject[] | [.digest.sha256,.name] | join("  ")')" \
+    || die "CLI provenance verification failed"
+  printf '%s\n' "$subjects" | grep -Fxq "$ACTUAL_SHA256  $expected" \
+    || die "provenance does not match the requested CLI archive"
+  log "archive provenance verified"
+}
+
 validate_archive_listing() {
   # Relative symlinks are expected (macOS bundles ship Python.framework links);
   # absolute or ..-escaping link targets and hardlinks are rejected.
@@ -434,6 +474,7 @@ main() {
 
   check_required_tools
   download_archive
+  if [ "$VERIFY_PROVENANCE" = true ]; then verify_provenance; fi
   stage_archive
   activate_staged_install
   write_result

@@ -188,6 +188,21 @@ and architecture.
 To report a potential vulnerability, follow the [security policy](SECURITY.md)
 instead of opening a public issue.
 
+### Require signed CLI archives
+
+Use `--verify-provenance` in the shell installer, `-VerifyProvenance` in PowerShell,
+or set `CLOUDSMITH_CLI_VERIFY_PROVENANCE=true`. This requires a recent GitHub CLI
+(`gh`) and a CLI release with a signed `attestation.json`. Pin an exact version
+to prevent a channel from resolving to an older signed release.
+
+This mode downloads the archive again, checks its checksum, then verifies
+its name, digest, repository, version tag and signing workflow before extraction.
+A missing or invalid proof stops installation. To supply the bundle from another
+place, also set `CLOUDSMITH_CLI_PROVENANCE_BUNDLE` to its path or URL. The shell
+installer requires `curl` for secure bundle URL downloads; a local bundle also
+works without `curl`. Verification is opt-in
+so existing installations and older CLI releases still work.
+
 ### Verify the installer itself
 
 Download the installer and its `attestation.json` from the same installer release.
