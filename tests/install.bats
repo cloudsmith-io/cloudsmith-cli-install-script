@@ -888,7 +888,7 @@ STUB
   [[ "$stderr" == *"could not download the provenance bundle for CLI v1.19.0"* ]]
 }
 
-@test "strict provenance rejects an HTTP bundle with wget in secure mode" {
+@test "strict provenance requires curl for secure bundle URLs on wget-only hosts" {
   build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
   local archive_name no_curl_path
   archive_name="$(fixture_archive_name "1.19.0" "$TEST_TARGET")"
@@ -911,10 +911,12 @@ while [ "$#" -gt 0 ]; do
 done
 cp "$WGET_FIXTURE_DIR/${url##*/}" "$output"
 STUB
-  printf '#!/bin/sh\nexit 0\n' > "$no_curl_path/gh"
+  printf '#!/bin/sh\ncat "$SUBJECT_FILE"\n' > "$no_curl_path/gh"
   chmod +x "$no_curl_path/wget" "$no_curl_path/gh"
   export WGET_FIXTURE_DIR="$FIXTURE_DIR"
   export WGET_LOG="$BATS_TEST_TMPDIR/wget-bundle.log"
+  export SUBJECT_FILE="$BATS_TEST_TMPDIR/subjects"
+  printf '%s  %s\n' "$(fixture_sha256 "$FIXTURE_DIR/$archive_name")" "$archive_name" > "$SUBJECT_FILE"
   export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="http://example.invalid/attestation.json"
   unset CLOUDSMITH_CLI_ALLOW_INSECURE_URLS
 
@@ -924,6 +926,70 @@ STUB
   [ "$status" -ne 0 ]
   [[ "$stderr" == *"provenance bundle URL must use HTTPS"* ]]
   [[ "$(cat "$WGET_LOG")" != *"attestation.json"* ]]
+
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="https://example.invalid/attestation.json"
+  : > "$WGET_LOG"
+  run --separate-stderr env PATH="$no_curl_path" "$INSTALL_SH" \
+    --verify-provenance --version 1.19.0 --target "$TEST_TARGET" \
+    --install-root "$INSTALL_ROOT" --manifest-url "https://example.invalid/manifest.txt"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"secure provenance bundle downloads require curl"* ]]
+  [[ "$(cat "$WGET_LOG")" != *"attestation.json"* ]]
+
+  touch "$FIXTURE_DIR/attestation.json"
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="$FIXTURE_DIR/attestation.json"
+  run --separate-stderr env PATH="$no_curl_path" "$INSTALL_SH" \
+    --verify-provenance --version 1.19.0 --target "$TEST_TARGET" \
+    --install-root "$INSTALL_ROOT" --manifest-url "https://example.invalid/manifest.txt"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"archive provenance verified"* ]]
+
+  export CLOUDSMITH_CLI_ALLOW_INSECURE_URLS=true
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="http://example.invalid/attestation.json"
+  : > "$WGET_LOG"
+  run --separate-stderr env PATH="$no_curl_path" "$INSTALL_SH" \
+    --verify-provenance --version 1.19.0 --target "$TEST_TARGET" \
+    --install-root "$INSTALL_ROOT" --manifest-url "https://example.invalid/manifest.txt"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$WGET_LOG")" == *"http://example.invalid/attestation.json"* ]]
+}
+
+@test "strict provenance restricts curl bundle redirects to HTTPS" {
+  build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
+  local archive_name bin="$BATS_TEST_TMPDIR/bin"
+  archive_name="$(fixture_archive_name "1.19.0" "$TEST_TARGET")"
+  set_manifest_field "$FIXTURE_DIR/manifest.txt" url "https://example.invalid/$archive_name"
+  touch "$FIXTURE_DIR/attestation.json"
+  mkdir -p "$bin"
+  export PATH="$bin:$PATH"
+  export CURL_FIXTURE_DIR="$FIXTURE_DIR"
+  export CURL_LOG="$BATS_TEST_TMPDIR/curl-bundle.log"
+  export SUBJECT_FILE="$BATS_TEST_TMPDIR/subjects"
+  printf '%s  %s\n' "$(fixture_sha256 "$FIXTURE_DIR/$archive_name")" "$archive_name" > "$SUBJECT_FILE"
+  cat > "$bin/curl" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CURL_LOG"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift 2 ;;
+    --proto|--proto-redir|--user-agent|--retry|--retry-delay|--connect-timeout|--max-time) shift 2 ;;
+    --*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+cp "$CURL_FIXTURE_DIR/${url##*/}" "$output"
+STUB
+  printf '#!/bin/sh\ncat "$SUBJECT_FILE"\n' > "$bin/gh"
+  chmod +x "$bin/curl" "$bin/gh"
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="https://example.invalid/attestation.json"
+  unset CLOUDSMITH_CLI_ALLOW_INSECURE_URLS
+
+  run --separate-stderr "$INSTALL_SH" --verify-provenance --version 1.19.0 --target "$TEST_TARGET" \
+    --install-root "$INSTALL_ROOT" --manifest-url "https://example.invalid/manifest.txt"
+  [ "$status" -eq 0 ]
+  run grep 'attestation.json' "$CURL_LOG"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--proto =https --proto-redir =https"* ]]
 }
 
 @test "strict provenance accepts the Windows zip archive name" {

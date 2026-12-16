@@ -198,7 +198,9 @@ to prevent a channel from resolving to an older signed release.
 This mode downloads the archive again, checks its checksum, then verifies
 its name, digest, repository, version tag and signing workflow before extraction.
 A missing or invalid proof stops installation. To supply the bundle from another
-place, also set `CLOUDSMITH_CLI_PROVENANCE_BUNDLE` to its path or URL. Verification is opt-in
+place, also set `CLOUDSMITH_CLI_PROVENANCE_BUNDLE` to its path or URL. The shell
+installer requires `curl` for secure bundle URL downloads; a local bundle also
+works without `curl`. Verification is opt-in
 so existing installations and older CLI releases still work.
 
 ### Verify the installer itself

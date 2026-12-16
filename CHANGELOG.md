@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Verify CLI archive provenance before extraction with `--verify-provenance`,
-  `-VerifyProvenance` or `CLOUDSMITH_CLI_VERIFY_PROVENANCE=true`. Requires GitHub CLI.
+  `-VerifyProvenance` or `CLOUDSMITH_CLI_VERIFY_PROVENANCE=true`. Requires GitHub CLI;
+  secure shell bundle downloads also require curl unless a local bundle is provided.
 - Publish a GitHub build attestation for both installer scripts.
 
 - `--version` (`-Version` in PowerShell) accepts a major version, such as

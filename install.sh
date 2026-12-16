@@ -338,6 +338,9 @@ verify_provenance() {
   case "$bundle" in
     https://*|http://*)
       require_https "$bundle" "provenance bundle URL"
+      if [ "$ALLOW_INSECURE_URLS" != true ] && ! command -v curl >/dev/null 2>&1; then
+        die "secure provenance bundle downloads require curl; alternatively provide a local bundle"
+      fi
       http_download "$bundle" "$WORK_DIR/attestation.json" \
         || die "could not download the provenance bundle for CLI v$RESOLVED_VERSION; older CLI releases have no signed provenance"
       bundle="$WORK_DIR/attestation.json"
