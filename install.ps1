@@ -21,11 +21,22 @@ param(
     [string]$OutputFile = $env:CLOUDSMITH_CLI_OUTPUT_FILE,
     [string]$Repository = $(if ($env:CLOUDSMITH_CLI_REPOSITORY) { $env:CLOUDSMITH_CLI_REPOSITORY } else { "cloudsmith/cli" }),
     [string]$ManifestUrl = $env:CLOUDSMITH_CLI_MANIFEST_URL,
+    [switch]$VerifyProvenance,
     [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+if ($PSBoundParameters.ContainsKey('VerifyProvenance')) {
+    $requireProvenance = $VerifyProvenance.IsPresent
+}
+else {
+    if ($env:CLOUDSMITH_CLI_VERIFY_PROVENANCE -and $env:CLOUDSMITH_CLI_VERIFY_PROVENANCE -cnotin @('true', 'false')) {
+        throw "CLOUDSMITH_CLI_VERIFY_PROVENANCE must be true or false"
+    }
+    $requireProvenance = $env:CLOUDSMITH_CLI_VERIFY_PROVENANCE -eq "true"
+}
 
 # Where releases are downloaded from. Parameters and CLOUDSMITH_CLI_*
 # environment variables override the defaults; -ManifestUrl bypasses URL
@@ -465,7 +476,7 @@ try {
         }
     }
 
-    if (-not $Force -and
+    if (-not $requireProvenance -and -not $Force -and
         (Test-Path -LiteralPath $metadataFile) -and
         (Test-CloudsmithExecutable -Path $executable -ExpectedVersion $resolvedVersion)) {
         $installedMetadata = Get-KeyValueFile -Path $metadataFile
@@ -499,6 +510,41 @@ try {
 
     if (-not $archiveName.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
         throw "install.ps1: unsupported archive format: $archiveName"
+    }
+    if ($requireProvenance) {
+        $repo = 'cloudsmith-io/cloudsmith-cli'
+        $tag = "v$resolvedVersion"
+        $expectedName = "cloudsmith-$resolvedVersion-$resolvedTarget.zip"
+        if ($archiveName -cne $expectedName) { throw "unexpected archive name for $resolvedTarget" }
+        $bundle = $env:CLOUDSMITH_CLI_PROVENANCE_BUNDLE
+        if (-not $bundle) { $bundle = "https://github.com/$repo/releases/download/$tag/attestation.json" }
+        if ($bundle -match '^https?://') {
+            $bundleFile = Join-Path $script:WorkDir 'attestation.json'
+            try {
+                Invoke-Download -Uri $bundle -Destination $bundleFile
+            }
+            catch {
+                throw "could not download the provenance bundle for CLI v$resolvedVersion; older CLI releases have no signed provenance. $($_.Exception.Message)"
+            }
+            $bundle = $bundleFile
+        }
+        $callerColorForce = $env:CLICOLOR_FORCE
+        $env:CLICOLOR_FORCE = '0'
+        try {
+            $proof = & gh attestation verify $archiveFile --bundle $bundle `
+                --hostname github.com --repo $repo --source-ref "refs/tags/$tag" --deny-self-hosted-runners `
+                --cert-identity "https://github.com/$repo/.github/workflows/provenance.yml@refs/tags/$tag" --format json
+        }
+        finally {
+            $env:CLICOLOR_FORCE = $callerColorForce
+        }
+        if ($LASTEXITCODE -ne 0) { throw "CLI provenance verification failed" }
+        $verified = ConvertFrom-Json -InputObject ($proof -join [Environment]::NewLine)
+        $matched = $verified.verificationResult.statement.subject | Where-Object {
+            $_.name -ceq $expectedName -and $_.digest.sha256 -ceq $actualSha256
+        }
+        if (-not $matched) { throw "provenance does not match the requested CLI archive" }
+        Write-InstallerLog "archive provenance verified"
     }
     Test-ZipArchive -Archive $archiveFile
 

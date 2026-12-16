@@ -832,3 +832,82 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"CLI Package Version: 1.19.0"* ]]
 }
+
+@test "strict provenance verifies the requested platform and never trusts a cached install" {
+  build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  export PATH="$bin:$PATH"
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="$BATS_TEST_TMPDIR/bundle"
+  export SUBJECT_FILE="$BATS_TEST_TMPDIR/subjects"
+  touch "$CLOUDSMITH_CLI_PROVENANCE_BUNDLE"
+  local archive
+  archive="$(fixture_archive_path "$FIXTURE_DIR" 1.19.0 "$TEST_TARGET")"
+  printf '%s  %s\n' "$(fixture_sha256 "$archive")" "${archive##*/}" > "$SUBJECT_FILE"
+  cat > "$bin/gh" <<'STUB'
+#!/bin/sh
+set -eu
+case "$*" in
+  "attestation verify "*"--hostname github.com --repo cloudsmith-io/cloudsmith-cli --source-ref refs/tags/v1.19.0 --deny-self-hosted-runners --cert-identity https://github.com/cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml@refs/tags/v1.19.0 "*) ;;
+  *) exit 2 ;;
+esac
+[ "${CLICOLOR_FORCE:-}" = 0 ] || exit 3
+cat "$SUBJECT_FILE"
+STUB
+  chmod +x "$bin/gh"
+  local args=(--version 1.19.0 --target "$TEST_TARGET" --install-root "$INSTALL_ROOT" --manifest-url "$FIXTURE_URL/manifest.txt")
+  export CLICOLOR_FORCE=1
+  run --separate-stderr "$INSTALL_SH" --verify-provenance "${args[@]}"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+  [[ "$stderr" == *"archive provenance verified"* ]]
+
+  export CLOUDSMITH_CLI_VERIFY_PROVENANCE=true
+  printf '%s  other-platform.tar.gz\n' "$(fixture_sha256 "$archive")" > "$SUBJECT_FILE"
+  run --separate-stderr "$INSTALL_SH" "${args[@]}"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"provenance does not match"* ]]
+
+  printf '#!/bin/sh\nexit 1\n' > "$bin/gh"
+  run --separate-stderr "$INSTALL_SH" "${args[@]}"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"provenance verification failed"* ]]
+}
+
+@test "strict provenance reports a provenance bundle that cannot be downloaded" {
+  build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  export PATH="$bin:$PATH"
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="$FIXTURE_URL/missing-attestation.json"
+  printf '#!/bin/sh\nexit 0\n' > "$bin/gh"
+  chmod +x "$bin/gh"
+  run --separate-stderr "$INSTALL_SH" --verify-provenance --version 1.19.0 --target "$TEST_TARGET" \
+    --install-root "$INSTALL_ROOT" --manifest-url "$FIXTURE_URL/manifest.txt"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"could not download the provenance bundle for CLI v1.19.0"* ]]
+}
+
+@test "strict provenance accepts the Windows zip archive name" {
+  command -v zipinfo >/dev/null 2>&1 || skip "Info-ZIP unzip is required"
+  build_fixture "$FIXTURE_DIR" "1.19.0" windows-x86_64
+  local staging="$BATS_TEST_TMPDIR/zip-staging" archive="$FIXTURE_DIR/cloudsmith-1.19.0-windows-x86_64.zip"
+  mkdir -p "$staging"
+  tar -xzf "$(fixture_archive_path "$FIXTURE_DIR" 1.19.0 windows-x86_64)" -C "$staging"
+  mv "$staging/cloudsmith/cloudsmith" "$staging/cloudsmith/cloudsmith.exe"
+  ( cd "$staging" && python3 -m zipfile -c "$archive" cloudsmith )
+  set_manifest_field "$FIXTURE_DIR/manifest.txt" archive "${archive##*/}"
+  set_manifest_field "$FIXTURE_DIR/manifest.txt" url "$FIXTURE_URL/${archive##*/}"
+  sync_manifest_sha "$FIXTURE_DIR/manifest.txt" "$archive"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  export PATH="$bin:$PATH"
+  export CLOUDSMITH_CLI_PROVENANCE_BUNDLE="$BATS_TEST_TMPDIR/bundle"
+  touch "$CLOUDSMITH_CLI_PROVENANCE_BUNDLE"
+  printf '#!/bin/sh\nprintf "%%s  %%s\\n" %s %s\n' "$(fixture_sha256 "$archive")" "${archive##*/}" > "$bin/gh"
+  chmod +x "$bin/gh"
+  run --separate-stderr "$INSTALL_SH" --verify-provenance --version 1.19.0 --target windows-x86_64 \
+    --install-root "$INSTALL_ROOT" --manifest-url "$FIXTURE_URL/manifest.txt"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"archive provenance verified"* ]]
+}

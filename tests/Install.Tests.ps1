@@ -318,6 +318,82 @@ Describe 'Cloudsmith CLI installer (install.ps1)' -Tag 'Windows' -Skip:(-not $sc
                 Remove-Item Env:\CLOUDSMITH_CLI_ALLOW_INSECURE_URLS -ErrorAction SilentlyContinue
             }
 
+            It 'reports a provenance bundle that cannot be downloaded' {
+                $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
+                $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))
+                $arguments = @('-Version', '1.2.3', '-InstallRoot', $installRoot, '-Target', $script:DefaultTarget, '-ManifestUrl', $fixture.ManifestUrl, '-VerifyProvenance')
+                $mockDir = New-Item -ItemType Directory -Path (Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))
+                Set-Content -Path (Join-Path $mockDir.FullName 'gh.cmd') -Value '@exit /b 0' -Encoding Ascii
+                $envVars = @{
+                    PATH = "$($mockDir.FullName);$env:PATH"
+                    CLOUDSMITH_CLI_PROVENANCE_BUNDLE = "$($script:Server.Url)/missing-attestation.json"
+                }
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides $envVars
+                $result.ExitCode | Should -Not -Be 0
+                $result.StdErr | Should -Match 'could not download the provenance'
+            }
+
+            It 'lets -VerifyProvenance take precedence over the environment' {
+                $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
+                $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))
+                $arguments = @('-Version', '1.2.3', '-InstallRoot', $installRoot, '-Target', $script:DefaultTarget, '-ManifestUrl', $fixture.ManifestUrl, '-VerifyProvenance')
+                $mockDir = New-Item -ItemType Directory -Path (Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))
+                $bundle = Join-Path $mockDir.FullName 'proof.json'
+                Set-Content -Path (Join-Path $mockDir.FullName 'gh.cmd') -Value '@type "%CLOUDSMITH_CLI_PROVENANCE_BUNDLE%"' -Encoding Ascii
+                $subject = @{ name = $fixture.ArchiveName; digest = @{ sha256 = $fixture.Sha256.ToLowerInvariant() } }
+                $proof = @{ verificationResult = @{ statement = @{ subject = @($subject) } } }
+                ConvertTo-Json -InputObject @($proof) -Depth 10 | Set-Content $bundle -Encoding Ascii
+                $envVars = @{
+                    PATH = "$($mockDir.FullName);$env:PATH"
+                    CLOUDSMITH_CLI_PROVENANCE_BUNDLE = $bundle
+                    CLOUDSMITH_CLI_VERIFY_PROVENANCE = 'maybe'
+                }
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides $envVars
+                $result.ExitCode | Should -Be 0
+                $result.StdErr | Should -Match 'archive provenance verified'
+            }
+
+            It 'requires the signed archive name and digest even for a cached installation' {
+                $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
+                $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))
+                $arguments = @('-Version', '1.2.3', '-InstallRoot', $installRoot, '-Target', $script:DefaultTarget, '-ManifestUrl', $fixture.ManifestUrl)
+                $mockDir = New-Item -ItemType Directory -Path (Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))
+                $stub = Join-Path $mockDir.FullName 'gh.cmd'
+                $bundle = Join-Path $mockDir.FullName 'proof.json'
+                $envVars = @{
+                    PATH = "$($mockDir.FullName);$env:PATH"
+                    CLOUDSMITH_CLI_PROVENANCE_BUNDLE = $bundle
+                    CLOUDSMITH_CLI_VERIFY_PROVENANCE = 'true'
+                    CLICOLOR_FORCE = '1'
+                }
+                $trustedOrigin = '--hostname github.com --repo cloudsmith-io/cloudsmith-cli --source-ref refs/tags/v1.2.3 --deny-self-hosted-runners --cert-identity https://github.com/cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml@refs/tags/v1.2.3 --format json'
+                Set-Content -Path $stub -Value @(
+                    '@echo off',
+                    "echo %* | findstr /L /C:`"$trustedOrigin`" >nul || exit /b 2",
+                    'if not "%CLICOLOR_FORCE%"=="0" exit /b 3',
+                    'type "%CLOUDSMITH_CLI_PROVENANCE_BUNDLE%"'
+                ) -Encoding Ascii
+                $subject = @{ name = $fixture.ArchiveName; digest = @{ sha256 = $fixture.Sha256.ToLowerInvariant() } }
+                $proof = @{ verificationResult = @{ statement = @{ subject = @($subject) } } }
+                ConvertTo-Json -InputObject @($proof) -Depth 10 | Set-Content $bundle -Encoding Ascii
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides $envVars
+                $result.ExitCode | Should -Be 0
+                $result.StdOut.Count | Should -Be 4
+
+                $subject.name = 'other-platform.zip'
+                ConvertTo-Json -InputObject @($proof) -Depth 10 | Set-Content $bundle -Encoding Ascii
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides $envVars
+                $result.ExitCode | Should -Not -Be 0
+                $result.StdErr | Should -Match 'provenance does not match'
+
+                $subject.name = $fixture.ArchiveName
+                ConvertTo-Json -InputObject @($proof) -Depth 10 | Set-Content $bundle -Encoding Ascii
+                Set-Content -Path $stub -Value '@type "%CLOUDSMITH_CLI_PROVENANCE_BUNDLE%" & exit /b 1' -Encoding Ascii
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides $envVars
+                $result.ExitCode | Should -Not -Be 0
+                $result.StdErr | Should -Match 'CLI provenance verification failed'
+            }
+
             It 'installs the exact requested version on the happy path' {
                 $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))
                 $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
