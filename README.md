@@ -188,9 +188,23 @@ and architecture.
 To report a potential vulnerability, follow the [security policy](SECURITY.md)
 instead of opening a public issue.
 
+### Verify the installer itself
+
+Download the installer and its `attestation.json` from the same installer release.
+Set `TAG` to the full installer tag and `COMMIT` to the reviewed commit SHA.
+Run this before executing the script, substituting `install.ps1` for PowerShell.
+
+```bash
+gh attestation verify install.sh --bundle attestation.json \
+  --repo cloudsmith-io/cloudsmith-cli-install-script \
+  --signer-workflow cloudsmith-io/cloudsmith-cli-install-script/.github/workflows/provenance.yml \
+  --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
+  --source-digest "$COMMIT" --signer-digest "$COMMIT"
+```
+
 ## CI/CD integrations
 
-Tagged releases publish `install.sh`, `install.ps1`, and `SHA256SUMS`. The
+Tagged releases publish `install.sh`, `install.ps1`, `SHA256SUMS`, and `attestation.json`. The
 approved installer bytes are also vendored into:
 
 | Integration | Installer consumer |
