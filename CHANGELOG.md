@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Publish a GitHub build attestation for both installer scripts.
+
 - `--version` (`-Version` in PowerShell) accepts a major version, such as
   `1`. The installer then installs the latest release of that major version,
   from the `cloudsmith-cli-v<MAJOR>-manifest-<target>` manifest.
