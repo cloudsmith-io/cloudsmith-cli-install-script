@@ -874,6 +874,18 @@ STUB
   [[ "$stderr" == *"provenance verification failed"* ]]
 }
 
+@test "strict provenance requires GitHub CLI before any download" {
+  build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
+  local no_gh_path
+  no_gh_path="$(make_path_without_curl)"
+  ln -s "$(command -v curl)" "$no_gh_path/curl"
+  run --separate-stderr env PATH="$no_gh_path" "$INSTALL_SH" --verify-provenance --version 1.19.0 \
+    --target "$TEST_TARGET" --install-root "$INSTALL_ROOT" --manifest-url "$FIXTURE_URL/manifest.txt"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"provenance verification requires GitHub CLI (gh)"* ]]
+  [[ "$(cat "$FIXTURE_SERVER_LOG")" != *"GET /manifest.txt"* ]]
+}
+
 @test "strict provenance reports a provenance bundle that cannot be downloaded" {
   build_fixture "$FIXTURE_DIR" "1.19.0" "$TEST_TARGET"
   local bin="$BATS_TEST_TMPDIR/bin"

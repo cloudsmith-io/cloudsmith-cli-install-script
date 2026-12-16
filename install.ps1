@@ -37,6 +37,9 @@ else {
     }
     $requireProvenance = $env:CLOUDSMITH_CLI_VERIFY_PROVENANCE -eq "true"
 }
+if ($requireProvenance -and -not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    throw "provenance verification requires GitHub CLI (gh)"
+}
 
 # Where releases are downloaded from. Parameters and CLOUDSMITH_CLI_*
 # environment variables override the defaults; -ManifestUrl bypasses URL

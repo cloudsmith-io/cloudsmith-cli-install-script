@@ -318,6 +318,16 @@ Describe 'Cloudsmith CLI installer (install.ps1)' -Tag 'Windows' -Skip:(-not $sc
                 Remove-Item Env:\CLOUDSMITH_CLI_ALLOW_INSECURE_URLS -ErrorAction SilentlyContinue
             }
 
+            It 'requires GitHub CLI before any download' {
+                $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
+                $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))
+                $arguments = @('-Version', '1.2.3', '-InstallRoot', $installRoot, '-Target', $script:DefaultTarget, '-ManifestUrl', $fixture.ManifestUrl, '-VerifyProvenance')
+                $result = Invoke-Installer -HostExe $currentHostExe -ScriptArguments $arguments -EnvironmentOverrides @{ PATH = "$env:SystemRoot\System32" }
+                $result.ExitCode | Should -Not -Be 0
+                $result.StdErr | Should -Match 'provenance verification requires GitHub CLI \(gh\)'
+                $result.StdErr | Should -Not -Match 'fetching release manifest'
+            }
+
             It 'reports a provenance bundle that cannot be downloaded' {
                 $fixture = New-CloudsmithFixture -Directory $script:FixtureDir -Version '1.2.3' -Target $script:DefaultTarget -BaseUrl $script:Server.Url
                 $installRoot = Join-Path $TestDrive ("root-" + [Guid]::NewGuid().ToString('N'))

@@ -67,7 +67,10 @@ parse_args() {
   done
 
   case "$VERIFY_PROVENANCE" in
-    true) FORCE=1 ;; # Never execute an old cached binary before checking the archive.
+    true)
+      FORCE=1 # Never execute an old cached binary before checking the archive.
+      command -v gh >/dev/null 2>&1 || die "provenance verification requires GitHub CLI (gh)"
+      ;;
     false) ;;
     *) die "CLOUDSMITH_CLI_VERIFY_PROVENANCE must be true or false" ;;
   esac
@@ -328,7 +331,6 @@ download_archive() {
 }
 
 verify_provenance() {
-  command -v gh >/dev/null 2>&1 || die "provenance verification requires GitHub CLI (gh)"
   repo=cloudsmith-io/cloudsmith-cli
   tag="v$RESOLVED_VERSION"
   case "$TARGET" in windows-*) extension=zip ;; *) extension=tar.gz ;; esac
